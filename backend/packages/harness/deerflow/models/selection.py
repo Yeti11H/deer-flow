@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+from deerflow.authz.verdict import require_bool_allow
+
 ModelScope = Literal["task", "turn", "conversation"]
 
 _PATTERNS = (
@@ -113,11 +115,15 @@ def authorize_selected_model(model_name: str, *, context: Any, app_config: Any) 
         decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=model_name))
         if not isinstance(decision, AuthzDecision):
             raise TypeError("Invalid authorization result")
+        # A verdict whose ``allow`` is not a real bool carries no decision, so
+        # it is refused instead of being read as an allow. It raises inside the
+        # try, so it follows the configured fail-closed / fail-open policy.
+        allow = require_bool_allow(decision, provider="AuthorizationProvider", method_name="authorize")
     except Exception:
         if authz.fail_closed:
             raise ValueError("Model authorization is unavailable.") from None
         return
-    if not decision.allow:
+    if not allow:
         raise ValueError("The selected model is not available for your role.")
 
 

@@ -47,6 +47,7 @@ from fastapi import HTTPException, Request
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthorizationProvider, AuthzDecision, AuthzRequest, Principal
 from deerflow.authz.runtime import construct_authorization_provider, resolve_authorization_provider, resolve_authorization_provider_spec
+from deerflow.authz.verdict import require_bool_allow
 from deerflow.config.authorization_config import AuthorizationConfig
 
 if TYPE_CHECKING:
@@ -344,6 +345,11 @@ async def resolve_route_permissions(user: User | SimpleNamespace, *, is_internal
             decision = await provider.aauthorize(request)
             if not isinstance(decision, AuthzDecision):
                 raise TypeError("AuthorizationProvider.aauthorize must return AuthzDecision")
+            # A verdict whose ``allow`` is not a real bool carries no decision,
+            # so it is refused instead of being read as an allow. The check is
+            # inside the try on purpose: it has to be handled by the same
+            # fail-closed / fail-open policy as any other provider failure.
+            allow = require_bool_allow(decision, provider="AuthorizationProvider", method_name="aauthorize")
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -353,7 +359,7 @@ async def resolve_route_permissions(user: User | SimpleNamespace, *, is_internal
                 exc_info=True,
             )
             return permission if not config.fail_closed else None
-        return permission if decision.allow else None
+        return permission if allow else None
 
     results = await asyncio.gather(*[_evaluate(p) for p in _ALL_PERMISSIONS])
     return [p for p in results if p is not None]
@@ -446,7 +452,11 @@ def authorize_model_use(user: User, model_name: str | None, *, is_internal: bool
         decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=model_name))
         if not isinstance(decision, AuthzDecision):
             raise TypeError("AuthorizationProvider.authorize must return AuthzDecision")
-        allowed = decision.allow
+        # A verdict whose ``allow`` is not a real bool carries no decision, so
+        # it is refused instead of being read as an allow. The check is inside
+        # the try on purpose: it has to be handled by the same fail-closed /
+        # fail-open policy as any other provider failure.
+        allowed = require_bool_allow(decision, provider="AuthorizationProvider", method_name="authorize")
     except Exception:
         logger.warning("Authorization provider failed while checking model:use for %s", model_name, exc_info=True)
         allowed = not app_config.authorization.fail_closed

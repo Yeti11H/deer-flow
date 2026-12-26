@@ -22,6 +22,7 @@ from typing import Any
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthorizationProvider, AuthzDecision, AuthzRequest, Principal
 from deerflow.authz.runtime import construct_authorization_provider, resolve_authorization_provider, resolve_authorization_provider_spec
+from deerflow.authz.verdict import require_bool_allow
 from deerflow.config.app_config import AppConfig, peek_loaded_app_config
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 
@@ -168,7 +169,12 @@ def _authorization_request(principal: Principal) -> AuthzRequest:
 def _enforce_decision(decision: AuthzDecision, *, principal: Principal, method_name: str) -> None:
     if not isinstance(decision, AuthzDecision):
         raise TypeError(f"AuthorizationProvider.{method_name} must return AuthzDecision")
-    if not decision.allow:
+    # ``AuthzDecision`` is a plain dataclass, so a provider can return
+    # ``AuthzDecision(allow="false")``. The truthy string would be read as an
+    # allow below, so the verdict is checked here: one that carries no real
+    # bool carries no decision at all.
+    allow = require_bool_allow(decision, provider="AuthorizationProvider", method_name=method_name)
+    if not allow:
         raise SandboxAuthorizationError(role=principal.role)
 
 

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthzDecision, AuthzRequest
 from deerflow.authz.runtime import resolve_authorization_provider
+from deerflow.authz.verdict import require_bool_allow
 from deerflow.config.app_config import AppConfig
 
 if TYPE_CHECKING:
@@ -62,7 +63,10 @@ def skill_activation_allowed(
         decision = authorization.provider.authorize(AuthzRequest(principal=authorization.principal, resource="skill", action="activate", target=skill_name))
         if not isinstance(decision, AuthzDecision):
             raise TypeError("AuthorizationProvider.authorize must return AuthzDecision")
-        return decision.allow
+        # A verdict whose ``allow`` is not a real bool carries no decision, so
+        # it is refused instead of being read as an allow. It raises here and
+        # is therefore handled by the fail-closed / fail-open policy below.
+        return require_bool_allow(decision, provider="AuthorizationProvider", method_name="authorize")
     except Exception:
         logger.warning("Authorization provider failed while checking skill:activate for '%s'", skill_name, exc_info=True)
         return not authorization.fail_closed
@@ -85,7 +89,9 @@ async def skill_activation_allowed_async(
         decision = await authorization.provider.aauthorize(AuthzRequest(principal=authorization.principal, resource="skill", action="activate", target=skill_name))
         if not isinstance(decision, AuthzDecision):
             raise TypeError("AuthorizationProvider.aauthorize must return AuthzDecision")
-        return decision.allow
+        # Same rule as the sync path: a verdict without a real bool carries no
+        # decision.
+        return require_bool_allow(decision, provider="AuthorizationProvider", method_name="aauthorize")
     except Exception:
         logger.warning("Authorization provider failed while checking skill:activate for '%s'", skill_name, exc_info=True)
         return not authorization.fail_closed

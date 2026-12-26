@@ -59,6 +59,7 @@ from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthzDecision, AuthzRequest
 from deerflow.authz.runtime import resolve_authorization_provider
 from deerflow.authz.tool_filter import apply_tool_authorization
+from deerflow.authz.verdict import require_bool_allow
 from deerflow.config.agents_config import load_agent_config, validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.computer_use_config import ComputerUseConfig
@@ -287,7 +288,10 @@ def _authorize_model_name(
         decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=model_name))
         if not isinstance(decision, AuthzDecision):
             raise TypeError("AuthorizationProvider.authorize must return AuthzDecision")
-        if decision.allow:
+        # A verdict whose ``allow`` is not a real bool carries no decision, so
+        # it is refused instead of being read as an allow. It raises inside the
+        # try, so it follows the configured fail-closed / fail-open policy.
+        if require_bool_allow(decision, provider="AuthorizationProvider", method_name="authorize"):
             return model_name
     except Exception:
         logger.warning("Authorization provider failed while checking model:use for '%s'", model_name, exc_info=True)
@@ -315,13 +319,18 @@ def _authorize_model_name(
             continue  # already denied above
         try:
             cb_decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=candidate))
-            if isinstance(cb_decision, AuthzDecision) and cb_decision.allow:
-                logger.warning(
-                    "Model '%s' is not authorized for the current role; fallback to '%s'.",
-                    model_name,
-                    candidate,
-                )
-                return candidate
+            if isinstance(cb_decision, AuthzDecision):
+                # A verdict whose ``allow`` is not a real bool carries no
+                # decision, so it is refused instead of being read as an
+                # allow. It raises inside the try, so it follows the
+                # configured fail-closed / fail-open policy.
+                if require_bool_allow(cb_decision, provider="AuthorizationProvider", method_name="authorize"):
+                    logger.warning(
+                        "Model '%s' is not authorized for the current role; fallback to '%s'.",
+                        model_name,
+                        candidate,
+                    )
+                    return candidate
         except Exception:
             logger.warning(
                 "Authorization provider failed while checking model:use fallback for '%s'",

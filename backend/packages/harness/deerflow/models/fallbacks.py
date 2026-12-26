@@ -35,6 +35,7 @@ from typing import Any
 from deerflow.authz.principal import build_principal_from_context
 from deerflow.authz.provider import AuthzDecision, AuthzRequest
 from deerflow.authz.runtime import resolve_authorization_provider
+from deerflow.authz.verdict import require_bool_allow
 from deerflow.config.app_config import AppConfig
 from deerflow.models.factory import _MODEL_METADATA_FIELDS, create_chat_model
 
@@ -99,7 +100,11 @@ def _authorized_fallback_names(
             decision = provider.authorize(AuthzRequest(principal=principal, resource="model", action="use", target=name))
             if not isinstance(decision, AuthzDecision):
                 raise TypeError("AuthorizationProvider.authorize must return AuthzDecision")
-            if decision.allow:
+            # A verdict whose ``allow`` is not a real bool carries no decision,
+            # so it is refused instead of being read as an allow. It raises
+            # inside the try, so the model is skipped as it is for any other
+            # provider failure.
+            if require_bool_allow(decision, provider="AuthorizationProvider", method_name="authorize"):
                 allowed.append(name)
             else:
                 logger.warning("Fallback model '%s' is not authorized for the current role; skipping.", name)
